@@ -1,0 +1,58 @@
+name: Build macOS Intel (x64) release
+
+# Unsigned macOS .dmg for Intel (x86_64) Macs, built on an Intel runner so the
+# app and its native modules (better-sqlite3, Onyx) come out as x64.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-mac-intel:
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Fetch macOS native binaries (Onyx + 7-Zip)
+        run: |
+          set -euo pipefail
+          mkdir -p native/onyx-mac native/7zip-mac
+          curl -L -o /tmp/onyx-mac.zip https://github.com/mtolly/onyx/releases/download/20251011/onyx-20251011-macos-x64.zip
+          unzip -q -o /tmp/onyx-mac.zip -d native/onyx-mac
+          curl -L -o /tmp/7zz.tar.xz https://github.com/ip7z/7zip/releases/download/26.02/7z2602-mac.tar.xz
+          mkdir -p /tmp/7zz-out
+          tar -xf /tmp/7zz.tar.xz -C /tmp/7zz-out
+          cp /tmp/7zz-out/7zz native/7zip-mac/7zz
+          chmod +x native/7zip-mac/7zz
+
+      - name: Build unsigned Intel .dmg
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:mac -- --publish never --x64
+
+      - name: Upload .dmg as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chm-macos-intel-dmg
+          path: app/dist/*.dmg
+          if-no-files-found: error
+
+      - name: Publish .dmg to a release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="intel-build-${{ github.run_number }}"
+          gh release create "$TAG" app/dist/*.dmg             --repo "${{ github.repository }}"             --title "Clone Hero Chart Manager — Intel (x64) macOS"             --notes "Unsigned Intel build. First launch: right-click the app, then Open."
